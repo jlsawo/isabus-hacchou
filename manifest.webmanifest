@@ -32,5 +32,8 @@
       "type": "image/svg+xml"
     }
   ],
-  "id": "./"
+  "id": "./",
+  "related_applications": [
+    { "platform": "webapp", "url": "https://jlsawo.github.io/isabus-hacchou/manifest.webmanifest" }
+  ]
 }

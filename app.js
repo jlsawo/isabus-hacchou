@@ -295,7 +295,7 @@ function fetchArrayBuffer(url) {
 /* ===========================================================================
    6. 端末内の保存
    =========================================================================== */
-var APP_VERSION = "55";   // 更新が反映されたかを設定画面で確かめるための番号（index.html の ?v= と揃える）
+var APP_VERSION = "56";   // 更新が反映されたかを設定画面で確かめるための番号（index.html の ?v= と揃える）
 var KEY_TOKEN = "busboard.token";
 // トークンは同じサイト（jlsawo.github.io）のいさバスと共有し、時刻表はアプリごとに分ける
 var KEY_DATA  = BUSBOARD_CONFIG.storageKey || "busboard.timetable";
@@ -936,9 +936,14 @@ var $tip = document.getElementById("tip");
 var TIP_FOR = null;   // 開いている吹き出しの印の種類
 function openTip(tag) {
   var kind = tag.getAttribute("data-tip");
-  if (!$tip.hidden && TIP_FOR === kind) { closeTip(); return; }   // 同じ印をもう一度押したら閉じる
+  openTipAt(tag, kind, tag.textContent, TAG_TIP[kind] || "");
+}
+// anchor の下（入らなければ上）に、題名 title と説明 text の吹き出しを出す。text の改行はそのまま改行
+function openTipAt(anchor, kind, title, text) {
+  var tag = anchor;
+  if (!$tip.hidden && TIP_FOR === kind) { closeTip(); return; }   // 同じものをもう一度押したら閉じる
   TIP_FOR = kind;
-  $tip.innerHTML = '<b class="tp-name">' + esc(tag.textContent) + "</b>" + esc(TAG_TIP[kind] || "").replace(/\n/g, "<br>") + '<span class="tp-arrow"></span>';
+  $tip.innerHTML = '<b class="tp-name">' + esc(title) + "</b>" + esc(text).replace(/\n/g, "<br>") + '<span class="tp-arrow"></span>';
   $tip.className = "tip-" + kind;
   $tip.hidden = false;
   var r = tag.getBoundingClientRect(), bw = $tip.offsetWidth, bh = $tip.offsetHeight;
@@ -953,45 +958,96 @@ function closeTip() { TIP_FOR = null; $tip.hidden = true; }
 // 吹き出しの外を押したら閉じる（印を押したときは openTip が処理する）
 document.addEventListener("click", function (e) {
   if ($tip.hidden) return;
-  if (e.target.closest && e.target.closest(".tag[data-tip]")) return;
+  if (e.target.closest && e.target.closest(".tag[data-tip], #install")) return;
   closeTip();
 }, true);
 $list.addEventListener("scroll", closeTip, { passive: true });
 window.addEventListener("resize", closeTip);
 document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeTip(); });
 
-// 画面上部の帯: 「アプリをインストール」（インストールできるときだけ）と「八丁あり」（荻窪駅行きのときだけ）
+// 画面上部の帯: 「アプリをインストール」／「アプリで開く」（ブラウザで開いているときはいつも）と「八丁あり」（荻窪駅行きのときだけ）
 function updateBar() {
   var showOpt = STATE.mode !== "from" && !!BUSBOARD_CONFIG.optional;
-  var showInstall = !!STATE.installPrompt;
+  var showInstall = !IS_STANDALONE;
+  var $i = document.getElementById("install");
+  $i.textContent = STATE.appInstalled ? "アプリで開く" : "アプリをインストール";
   document.getElementById("optional").hidden = !showOpt;
-  document.getElementById("install").hidden = !showInstall;
+  $i.hidden = !showInstall;
   document.getElementById("filterbar").hidden = !showOpt && !showInstall;
 }
 
-/* ---------- インストール ----------
-   Chrome は、まだインストールしていないときだけ beforeinstallprompt を知らせてくる。
-   そのときだけボタンを出し、押したらインストールの確認を出す。インストール済みのアプリとして
-   開いているとき（display-mode: standalone）や、インストールが済んだあとは出さない。 */
+/* ---------- インストール／アプリで開く ----------
+   URL から（ブラウザで）開いたときは、インストール済みかどうかに関わらずボタンを出す。
+   アプリとして開いているとき（display-mode: standalone）は出さない。
+   - Android の Chrome: インストール済みかを調べられる（manifest の related_applications）。
+     済んでいれば「アプリで開く」で、インストールしたアプリを立ち上げる（intent でアプリに渡す）。
+     まだなら「アプリをインストール」で、Chrome のインストールの確認を出す。
+   - iPhone など、調べることもインストールの確認を出すこともできない環境では、
+     押すと入れ方と「入れてあればホーム画面のマークから開く」の案内を吹き出しで出す。 */
+var IS_STANDALONE = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+var IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+var IS_ANDROID = /Android/.test(navigator.userAgent);
+var APP_URL = "https://jlsawo.github.io/isabus-hacchou/";
 STATE.installPrompt = null;
+STATE.appInstalled = false;
 window.addEventListener("beforeinstallprompt", function (e) {
-  if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) return;
+  if (IS_STANDALONE) return;
   e.preventDefault();   // Chrome が自分で出す案内の代わりに、このボタンを出す
   STATE.installPrompt = e;
+  STATE.appInstalled = false;   // インストールの確認が出せる = まだ入っていない
   updateBar();
 });
 window.addEventListener("appinstalled", function () {
   STATE.installPrompt = null;
+  STATE.appInstalled = true;
   updateBar();
 });
-document.getElementById("install").addEventListener("click", function () {
-  var p = STATE.installPrompt;
-  if (!p) return;
-  p.prompt();
-  p.userChoice.then(function (c) {
-    if (c && c.outcome === "accepted") { STATE.installPrompt = null; updateBar(); }
+// インストール済みかを調べる（Android の Chrome だけが答えてくれる。他は分からないまま）
+if (!IS_STANDALONE && navigator.getInstalledRelatedApps) {
+  navigator.getInstalledRelatedApps().then(function (apps) {
+    if (apps && apps.length) { STATE.appInstalled = true; updateBar(); }
   }).catch(function () {});
+}
+
+var INSTALL_HELP = {
+  ios: "Safari で開いて、画面下の共有ボタン（四角から上向きの矢印）を押し、「ホーム画面に追加」を選んでください。\nもう入れてある方は、ホーム画面の「いさ」のマークから開いてください。",
+  android: "Chrome の右上の「⋮」を押し、「アプリをインストール」（または「ホーム画面に追加」）を選んでください。\nもう入れてある方は、ホーム画面の「いさ」のマークから開いてください。",
+  open: "アプリが開かないときは、ホーム画面の「いさ」のマークから開いてください。",
+  other: "スマホの Chrome（Android）か Safari（iPhone）で開くと、アプリとして入れられます。\nもう入れてある方は、ホーム画面の「いさ」のマークから開いてください。"
+};
+function showInstallHelp(btn, key) {
+  openTipAt(btn, "install", key === "open" ? "アプリで開く" : "アプリの入れ方", INSTALL_HELP[key]);
+}
+
+document.getElementById("install").addEventListener("click", function () {
+  var btn = this;
+  if (STATE.appInstalled) {
+    if (IS_ANDROID) {
+      // インストールしたアプリに渡す。アプリが受け取れなければ、案内付きでこのページに戻る
+      var fallback = APP_URL + "?app=help";
+      location.href = "intent://" + APP_URL.replace(/^https:\/\//, "") +
+        "#Intent;scheme=https;action=android.intent.action.VIEW;S.browser_fallback_url=" + encodeURIComponent(fallback) + ";end";
+      // 開けたときはこの画面が裏に回る。少し待っても前にいるままなら案内を出す
+      setTimeout(function () { if (document.visibilityState === "visible") showInstallHelp(btn, "open"); }, 1800);
+    } else {
+      showInstallHelp(btn, "open");
+    }
+    return;
+  }
+  var p = STATE.installPrompt;
+  if (p) {
+    p.prompt();
+    p.userChoice.then(function (c) {
+      if (c && c.outcome === "accepted") { STATE.installPrompt = null; STATE.appInstalled = true; updateBar(); }
+    }).catch(function () {});
+    return;
+  }
+  showInstallHelp(btn, IS_IOS ? "ios" : IS_ANDROID ? "android" : "other");
 });
+// アプリで開けずにこのページに戻ってきたとき（?app=help）は、ボタンの下に案内を出す
+if (/[?&]app=help\b/.test(location.search) && !IS_STANDALONE) {
+  setTimeout(function () { var b = document.getElementById("install"); if (!b.hidden) showInstallHelp(b, "open"); }, 600);
+}
 
 function setMode(mode) {
   STATE.mode = MODES[mode] ? mode : "to";
