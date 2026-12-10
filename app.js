@@ -295,7 +295,7 @@ function fetchArrayBuffer(url) {
 /* ===========================================================================
    6. 端末内の保存
    =========================================================================== */
-var APP_VERSION = "56";   // 更新が反映されたかを設定画面で確かめるための番号（index.html の ?v= と揃える）
+var APP_VERSION = "57";   // 更新が反映されたかを設定画面で確かめるための番号（index.html の ?v= と揃える）
 var KEY_TOKEN = "busboard.token";
 // トークンは同じサイト（jlsawo.github.io）のいさバスと共有し、時刻表はアプリごとに分ける
 var KEY_DATA  = BUSBOARD_CONFIG.storageKey || "busboard.timetable";
@@ -836,7 +836,13 @@ var GUIDE_NOTES = { N8: "（午前のみ）", N9: "（午後のみ）" };
 function isListedReturnRoute(opKey, route) {
   var rm = BUSBOARD_CONFIG.returnMode || {};
   if (!rm.onlyListedRoutes) return true;
-  return !!((rm.routeNumbers || {})[opKey] || {})[baseRoute(route)];
+  return !!((rm.routeNumbers || {})[opKey] || {})[routeKey(route)];
+}
+// 系統名から「荻12」のような頭の部分だけを取り出す（「荻12-1」「荻１２（井荻）」「荻12井荻」なども 荻12 にそろえる）
+function routeKey(route) {
+  var b = baseRoute(route).replace(/[（(].*$/, "");
+  var m = b.match(/^\D*\d+/);
+  return m ? m[0] : b;
 }
 
 // 乗り場 → 案内図の上の場所の名前（例: "N3"）。分からなければ ""（そのときは道路の形から描いた図）
@@ -852,7 +858,7 @@ function guideKey(name, id, route, op) {
   var rm = BUSBOARD_CONFIG.returnMode || {};
   var o = rm.poleNumbers || {};
   if (o[id]) return o[id];
-  var byRoute = ((rm.routeNumbers || {})[op] || {})[baseRoute(route)];
+  var byRoute = ((rm.routeNumbers || {})[op] || {})[routeKey(route)];
   if (byRoute && GUIDE_POLES[byRoute]) return byRoute;
   var num = poleNumber(name, id);
   if (!num || /南口/.test(name || "")) return "";
@@ -1164,10 +1170,17 @@ function diagnose() {
     var hidden = {};
     d.retTrips.forEach(function (t) {
       var op = d.ops[t[1]], route = d.routes[t[4]];
-      if (!isListedReturnRoute(op.key, route)) hidden[op.label + " " + route] = (hidden[op.label + " " + route] || 0) + 1;
+      var hk = op.label + " " + route + " " + d.signs[t[5]];
+      if (!isListedReturnRoute(op.key, route)) hidden[hk] = (hidden[hk] || 0) + 1;
     });
     lines.push("荻窪駅から 出さない系統: " + (Object.keys(hidden).length
       ? Object.keys(hidden).sort().map(function (k) { return k + "（" + hidden[k] + "便）"; }).join("、") : "なし"));
+    d.ops.forEach(function (op) {
+      var sk = d.meta && d.meta[op.key] && d.meta[op.key].fromSkipped;
+      var ex = d.meta && d.meta[op.key] && d.meta[op.key].extraRetPoles;
+      if (ex && ex.length) lines.push(op.label + " 降りるのりばとして使う別の柱: " + ex.join("、"));
+      if (sk && sk.length) lines.push(op.label + " 荻窪駅始発で取り込んでいない便（系統｜行先｜理由｜便数）:\n  " + sk.join("\n  "));
+    });
   }
 
   d.stops.forEach(function (st, i) {

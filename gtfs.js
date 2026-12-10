@@ -13,7 +13,7 @@ var GTFS = (function () {
   // 保存する時刻表の形式の番号。中身の形を変えたら上げると、スマホ側で自動的に作り直される
   //   2: 「荻窪駅から」の乗り場に緯度・経度を持たせた
   //   3: 荻窪駅のすべてののりば（poles）を持たせた（乗り場の絵に点で描くため）
-  var FORMAT = 5;   // 4: 荻窪駅からの便に「乗るのりばが始発か」を追加 5: 荻窪駅行きの便に「始発を出る時刻」を追加
+  var FORMAT = 6;   // 6: 荻窪駅から出るのに取り込まなかった便の内訳（meta.fromSkipped）を追加   // 4: 荻窪駅からの便に「乗るのりばが始発か」を追加 5: 荻窪駅行きの便に「始発を出る時刻」を追加
 
   /* ---------- 取得 ---------- */
   function addToken(url, token) {
@@ -274,6 +274,12 @@ var GTFS = (function () {
         ret.stops.forEach(function (s, i) { if (s.operator === opKey && s.stopId) retTargets[s.stopId] = i; });
         var fromPoles = {};    // 乗るのりば（荻窪駅の各のりば）の stop_id -> 表示名
         var retHits = [], fromRows = {};
+        // 降りるのりばと同じ名前の、設定していない別の柱（例: 清水二丁目の別ののりば）も降りる場所として扱う。
+        // 荻窪駅を出たあとに停まるなら、どの柱でもそのバス停で降りられるため（系統によって柱が違うことがある）
+        var retNameIdx = [];
+        ret.stops.forEach(function (s, i) { if (s.operator === opKey && s.stopId) retNameIdx.push({ name: s.name, i: i }); });
+        var extraRetPoles = [];
+        var skipped = {};   // 荻窪駅始発で取り込まなかった便 tripId -> 理由
 
         var buf, entries;
         var hits = [], tripIds = {}, routeName = {}, tripInfo = {}, used = {};
@@ -294,6 +300,11 @@ var GTFS = (function () {
             var id = col(v, ix, "stop_id");
             if (id in targets || id in retTargets) found[id] = 1;
             var name = col(v, ix, "stop_name");
+            if (!(id in retTargets) && !(ret.fromNamePrefix && name.indexOf(ret.fromNamePrefix) === 0)) {
+              for (var ri = 0; ri < retNameIdx.length; ri++) {
+                if (name === retNameIdx[ri].name) { retTargets[id] = retNameIdx[ri].i; extraRetPoles.push(name + "（" + id + "）"); break; }
+              }
+            }
             if (ret.fromNamePrefix && name.indexOf(ret.fromNamePrefix) === 0) {
               var pc = col(v, ix, "platform_code");
               fromPoles[id] = {
@@ -302,7 +313,7 @@ var GTFS = (function () {
               };
             }
           }, true).then(function () {
-            Object.keys(targets).concat(Object.keys(retTargets)).forEach(function (id) {
+            ret.stops.filter(function (s) { return s.operator === opKey && s.stopId; }).map(function (s) { return s.stopId; }).concat(Object.keys(targets)).forEach(function (id) {
               if (!found[id]) throw new Error(op.label + "バスの時刻表に stop_id " + id + " がありません");
             });
           });
@@ -346,6 +357,21 @@ var GTFS = (function () {
             tripIds[h.tripId] = 1;
             return true;
           });
+          // 1つの便が降りるのりばに何度も停まる（循環する系統や、同じ名前の柱が2本）ときは、荻窪駅を出て最初に停まる所だけ
+          var firstRet = {};
+          retHits.forEach(function (h) { if (!firstRet[h.tripId] || h.seq < firstRet[h.tripId].seq) firstRet[h.tripId] = h; });
+          retHits = retHits.filter(function (h) { return firstRet[h.tripId] === h; });
+          // 調査用: 荻窪駅が始発なのに取り込まなかった便を、理由つきで数える（診断に出す）
+          var keptRet = {};
+          retHits.forEach(function (h) { keptRet[h.tripId] = 1; });
+          skipped = {};
+          Object.keys(fromRows).forEach(function (tid) {
+            if (keptRet[tid]) return;
+            var f = fromRows[tid].filter(function (r) { return r.seq === firstSeq[tid]; })[0];
+            if (!f) return;   // 荻窪駅が始発でない（荻窪駅に着く便など）
+            skipped[tid] = "降りるのりばに停まらない";
+            tripIds[tid] = 1;
+          });
           fromRows = null;
           Object.keys(fromPoles).forEach(function (id) {
             var p = fromPoles[id];
@@ -372,6 +398,14 @@ var GTFS = (function () {
         }).then(function () {
           buf = null;   // メモリを早めに手放す
 
+          var skipAgg = {};
+          Object.keys(skipped).forEach(function (tid) {
+            var info = tripInfo[tid];
+            if (!info) return;
+            var k = (info.route || "?") + "｜" + (info.sign || "") + "｜" + skipped[tid];
+            skipAgg[k] = (skipAgg[k] || 0) + 1;
+          });
+          skipped = null;
           var kept = 0;
           hits.forEach(function (h) {
             var info = tripInfo[h.tripId];
@@ -465,7 +499,11 @@ var GTFS = (function () {
             cdRange: range(cdU, function (x) { return x.date; }),
             firstDay: firstDay,
             extendedFrom: extended ? lastEnd : null,
-            dups: (entries.__dups || []).slice(0, 4)
+            dups: (entries.__dups || []).slice(0, 4),
+            // 荻窪駅始発で取り込まなかった便（系統｜行先｜理由 → 便数）。多い順に40件まで
+            extraRetPoles: extraRetPoles,
+            fromSkipped: Object.keys(skipAgg).sort(function (a, b) { return skipAgg[b] - skipAgg[a]; }).slice(0, 40)
+              .map(function (k) { return k + "｜" + skipAgg[k] + "便"; })
           };
         });
       });
