@@ -295,7 +295,7 @@ function fetchArrayBuffer(url) {
 /* ===========================================================================
    6. 端末内の保存
    =========================================================================== */
-var APP_VERSION = "57";   // 更新が反映されたかを設定画面で確かめるための番号（index.html の ?v= と揃える）
+var APP_VERSION = "58";   // 更新が反映されたかを設定画面で確かめるための番号（index.html の ?v= と揃える）
 var KEY_TOKEN = "busboard.token";
 // トークンは同じサイト（jlsawo.github.io）のいさバスと共有し、時刻表はアプリごとに分ける
 var KEY_DATA  = BUSBOARD_CONFIG.storageKey || "busboard.timetable";
@@ -1175,6 +1175,16 @@ function diagnose() {
     });
     lines.push("荻窪駅から 出さない系統: " + (Object.keys(hidden).length
       ? Object.keys(hidden).sort().map(function (k) { return k + "（" + hidden[k] + "便）"; }).join("、") : "なし"));
+    // 収録した便の内訳（系統・行先ごとに、全部の便数と今日の便数）。出ない便が収録されているか確かめるため
+    var todaySet = {};
+    todaySvcs.forEach(function (k) { todaySet[k] = 1; });
+    var br = {};
+    d.retTrips.forEach(function (t) {
+      var k = d.ops[t[1]].label + " " + d.routes[t[4]] + " " + d.signs[t[5]] + "（" + d.retStops[t[2]].name + "）";
+      var e = br[k] || (br[k] = { all: 0, today: 0 });
+      e.all++; if (todaySet[t[7]]) e.today++;
+    });
+    lines.push("荻窪駅から 収録の内訳（全部 / 今日）:\n  " + Object.keys(br).sort().map(function (k) { return k + " " + br[k].all + " / " + br[k].today; }).join("\n  "));
     d.ops.forEach(function (op) {
       var sk = d.meta && d.meta[op.key] && d.meta[op.key].fromSkipped;
       var ex = d.meta && d.meta[op.key] && d.meta[op.key].extraRetPoles;

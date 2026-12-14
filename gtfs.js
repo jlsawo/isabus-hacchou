@@ -13,7 +13,17 @@ var GTFS = (function () {
   // 保存する時刻表の形式の番号。中身の形を変えたら上げると、スマホ側で自動的に作り直される
   //   2: 「荻窪駅から」の乗り場に緯度・経度を持たせた
   //   3: 荻窪駅のすべてののりば（poles）を持たせた（乗り場の絵に点で描くため）
-  var FORMAT = 6;   // 6: 荻窪駅から出るのに取り込まなかった便の内訳（meta.fromSkipped）を追加   // 4: 荻窪駅からの便に「乗るのりばが始発か」を追加 5: 荻窪駅行きの便に「始発を出る時刻」を追加
+  // バス停名をそろえて比べる: 全角数字→半角、漢数字→数字、空白とかっこ書き（〔西武〕（新宿方面）など）を外す。
+  // 「清水二丁目」「清水2丁目」「清水二丁目（荻窪方面）」を同じバス停とみなす
+  function normStopName(n) {
+    var kan = { "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9 };
+    return String(n || "")
+      .replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+      .replace(/([一二三四五六七八九])(丁目)/g, function (_, k, t) { return kan[k] + t; })
+      .replace(/\s/g, "").replace(/[（(〔\[［【].*$/, "");
+  }
+  function sameStopName(a, b) { return normStopName(a) === normStopName(b); }
+  var FORMAT = 7;   // 7: 降りるのりばの名前の比べ方をゆるくした   // 6: 荻窪駅から出るのに取り込まなかった便の内訳（meta.fromSkipped）を追加   // 4: 荻窪駅からの便に「乗るのりばが始発か」を追加 5: 荻窪駅行きの便に「始発を出る時刻」を追加
 
   /* ---------- 取得 ---------- */
   function addToken(url, token) {
@@ -302,7 +312,7 @@ var GTFS = (function () {
             var name = col(v, ix, "stop_name");
             if (!(id in retTargets) && !(ret.fromNamePrefix && name.indexOf(ret.fromNamePrefix) === 0)) {
               for (var ri = 0; ri < retNameIdx.length; ri++) {
-                if (name === retNameIdx[ri].name) { retTargets[id] = retNameIdx[ri].i; extraRetPoles.push(name + "（" + id + "）"); break; }
+                if (sameStopName(name, retNameIdx[ri].name)) { retTargets[id] = retNameIdx[ri].i; extraRetPoles.push(name + "（" + id + "）"); break; }
               }
             }
             if (ret.fromNamePrefix && name.indexOf(ret.fromNamePrefix) === 0) {
@@ -600,5 +610,5 @@ var GTFS = (function () {
     return chain.then(function () { return lines.join("\n"); });
   }
 
-  return { FORMAT: FORMAT, build: build, addToken: addToken, isHoliday: isHoliday, findStops: findStops };
+  return { normStopName: normStopName, FORMAT: FORMAT, build: build, addToken: addToken, isHoliday: isHoliday, findStops: findStops };
 })();
